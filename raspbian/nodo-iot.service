@@ -1,0 +1,20 @@
+# Servicio systemd: inicia nodo_mqtt.py al encender la Raspberry y lo reinicia si se cae.
+# Instalación (cambia "pi" por tu usuario en User, WorkingDirectory y ExecStart):
+#   sudo cp nodo-iot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now nodo-iot
+#   journalctl -u nodo-iot -f        # ver los mensajes en vivo
+[Unit]
+Description=Nodo IoT DHT11 -> AWS IoT Core
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/Aplicacion-IoT-Mauricio-Rojas/raspbian
+ExecStart=/home/pi/Aplicacion-IoT-Mauricio-Rojas/raspbian/venv/bin/python -u nodo_mqtt.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

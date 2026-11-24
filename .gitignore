@@ -16,3 +16,4 @@ app/build/
 *.apk
 raspbian/certs_api/
 raspbian/buffer_*.db
+raspbian/venv/
