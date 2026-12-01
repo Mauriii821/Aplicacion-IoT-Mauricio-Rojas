@@ -1,14 +1,16 @@
 """
-nodo_mqtt.py - Dispositivo IoT en la Raspberry Pi (física o VM Raspbian)
-=======================================================================
+nodo_mqtt.py - Dispositivo IoT en la Raspberry Pi 5 (o VM Raspbian con SIMULAR=1)
+=================================================================================
 Equivale a DEVICE1 (sensor de humedad/temperatura) y DEVICE2 (sensor de
 movimiento) del taller de Packet Tracer.
 
+- Lee temperatura y humedad reales de un DHT11 (ver hardware.py).
 - Publica lecturas por MQTT a AWS IoT Core (broker en la nube), con TLS
   mutuo: certificado del dispositivo + llave privada + CA raíz de Amazon
   (el kit de conexión que se descarga desde la consola de AWS IoT).
 - Una regla de AWS IoT Core guarda cada mensaje en DynamoDB.
-- Recibe comandos para los actuadores (led, ventilador).
+- Recibe comandos para los actuadores (led, ventilador) y, si tienen pin
+  GPIO configurado en .env, los enciende/apaga de verdad.
 - Cada mensaje va firmado con HMAC-SHA256; los comandos sin firma válida,
   antiguos (>30 s) o con valores no permitidos se descartan.
 - Sin conexión: guarda las lecturas en SQLite y las reenvía al reconectar.
@@ -20,7 +22,6 @@ movimiento) del taller de Packet Tracer.
 Uso:  python3 nodo_mqtt.py
 """
 import os
-import random
 import sqlite3
 import ssl
 import time
@@ -28,16 +29,17 @@ import time
 import paho.mqtt.client as mqtt
 from dotenv import load_dotenv
 
-from seguridad import desempaquetar, firmar_plano
+load_dotenv()  # antes de importar hardware, que lee los pines desde .env
 
-load_dotenv()
+from hardware import Hardware  # noqa: E402
+from seguridad import desempaquetar, firmar_plano  # noqa: E402
 
 BROKER = os.environ["IOT_ENDPOINT"]     # ej: xxxxxxxx-ats.iot.us-east-1.amazonaws.com
 PUERTO = int(os.getenv("MQTT_PORT", "8883"))
 CLAVE_HMAC = os.environ["HMAC_KEY"].encode()
 DISPOSITIVO = os.getenv("DEVICE_ID", "raspbian01")
 CLIENT_ID = os.getenv("IOT_CLIENT_ID", DISPOSITIVO)  # debe coincidir con la política de IoT
-INTERVALO_S = int(os.getenv("INTERVALO_S", "5"))
+INTERVALO_S = max(3, int(os.getenv("INTERVALO_S", "5")))  # DHT11: mínimo ~2 s entre lecturas
 UMBRAL = 0.5          # cambio mínimo para volver a publicar
 LATIDO_CICLOS = 6     # publica igual cada 6 ciclos
 
@@ -45,7 +47,8 @@ T_TELEMETRIA = f"iot/{DISPOSITIVO}/telemetria"
 T_COMANDOS = f"iot/{DISPOSITIVO}/comandos"
 T_ESTADO = f"iot/{DISPOSITIVO}/estado"
 
-# Actuadores (en una Raspberry física aquí se manejarían los GPIO)
+# Estado de los actuadores (hardware.py mueve los GPIO si están configurados)
+hw = Hardware()
 actuadores = {"led": False, "ventilador": False}
 PERMITIDOS = set(actuadores)
 
@@ -112,18 +115,9 @@ def on_message(client, userdata, msg):
         print(f"[SEGURIDAD] comando no permitido: {cmd}")
         return
     actuadores[actuador] = valor
+    hw.aplicar(actuador, valor)
     print(f"[ACTUADOR] {actuador} -> {'ENCENDIDO' if valor else 'APAGADO'}")
     publicar_estado(client)
-
-
-# ---------------- Sensores virtuales ----------------
-def leer_sensores():
-    base = 21.0 if actuadores["ventilador"] else 25.0  # el ventilador enfría
-    return {
-        "temperatura": round(base + random.uniform(-2, 2), 1),
-        "humedad": round(random.uniform(40, 60), 1),
-        "movimiento": random.random() < 0.15,
-    }
 
 
 def main():
@@ -146,7 +140,11 @@ def main():
     ultima, ciclo = None, 0
     try:
         while True:
-            lectura = leer_sensores()
+            lectura = hw.leer(ventilador_on=actuadores["ventilador"])
+            if lectura is None:
+                print("[HW] esperando la primera lectura válida del DHT11...")
+                time.sleep(INTERVALO_S)
+                continue
             ciclo += 1
             cambio = (ultima is None
                       or lectura["movimiento"] != ultima["movimiento"]
@@ -165,6 +163,7 @@ def main():
     finally:
         client.loop_stop()
         client.disconnect()
+        hw.cerrar()
 
 
 if __name__ == "__main__":

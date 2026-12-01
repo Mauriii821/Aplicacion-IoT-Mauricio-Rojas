@@ -2,3 +2,6 @@ paho-mqtt>=2.0
 python-dotenv
 boto3
 flask
+# Hardware real (Raspberry Pi 5). lgpio se instala con apt: sudo apt install python3-lgpio
+adafruit-circuitpython-dht
+gpiozero
